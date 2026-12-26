@@ -5,6 +5,7 @@ import { VectorStore } from './vector-store.js';
 import { installEarlyBridge } from './early-bridge-installer.js';
 import { closeExtensionManager, initExtensionManager } from './extension-manager/index.js';
 import { installOpenAITokenizerBridge } from './openai-tokenizer-bridge-installer.js';
+import { installPngTextPatch, uninstallPngTextPatch } from './png-text-patch.js';
 import { installRegexBridge } from './regex-bridge-installer.js';
 import { installThemeBridge } from './theme-bridge-installer.js';
 import { installWorldInfoTokenizerBridge } from './world-info-tokenizer-bridge-installer.js';
@@ -14,13 +15,19 @@ const manager = new DatabaseManager();
 const vectorStore = new VectorStore(manager);
 
 export async function init(router) {
-    registerApi(router, manager, vectorStore);
-    await initExtensionManager(router);
-    installEarlyBridge();
-    installOpenAITokenizerBridge();
-    installWorldInfoTokenizerBridge();
-    installThemeBridge();
-    installRegexBridge();
+    try {
+        installPngTextPatch();
+        registerApi(router, manager, vectorStore);
+        await initExtensionManager(router);
+        installEarlyBridge();
+        installOpenAITokenizerBridge();
+        installWorldInfoTokenizerBridge();
+        installThemeBridge();
+        installRegexBridge();
+    } catch (error) {
+        await exit();
+        throw error;
+    }
 }
 
 export async function exit() {
@@ -29,6 +36,19 @@ export async function exit() {
     } catch (error) {
         console.warn('[BaiBaoKu] 关闭扩展管理失败:', error?.message ?? error);
     }
-    closeStEndpointCaches();
-    manager.closeAll();
+    try {
+        closeStEndpointCaches();
+    } catch (error) {
+        console.warn('[BaiBaoKu] 清理端点缓存失败:', error?.message ?? error);
+    }
+    try {
+        uninstallPngTextPatch();
+    } catch (error) {
+        console.warn('[BaiBaoKu] 卸载 PNG 补丁失败:', error?.message ?? error);
+    }
+    try {
+        manager.closeAll();
+    } catch (error) {
+        console.warn('[BaiBaoKu] 关闭数据库失败:', error?.message ?? error);
+    }
 }

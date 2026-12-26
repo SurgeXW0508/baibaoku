@@ -20,6 +20,7 @@ const stRepoRoot = fs.existsSync(path.join(stRootFromSymlink, '.git'))
     : (fs.existsSync(path.join(stRootFromSymlink, 'public'))
         ? path.dirname(fs.realpathSync(path.join(stRootFromSymlink, 'public')))
         : stSiblingRoot);
+const stGitRepoRoot = process.env.ST_REPO_ROOT || stRepoRoot;
 
 if (!fs.existsSync(path.join(stRootFromSymlink, 'src', 'util.js')) && fs.existsSync(path.join(stRepoRoot, 'src', 'util.js'))) {
     const pluginPrefix = pathToFileURL(`${pluginRoot}${path.sep}`).href;
@@ -84,6 +85,7 @@ const { write: writeCharacterPng } = await import('../../../src/character-card-p
 const { DatabaseManager } = await import('../src/database.js');
 const {
     FAST_CHARACTER_CACHE_SCHEMA,
+    FAST_SEARCH_CACHE_SCHEMA,
     SETTINGS_CACHE_INVALIDATE_PREFIXES,
     SETTINGS_CACHE_READONLY_PATHS,
     closeStEndpointCaches,
@@ -284,8 +286,8 @@ test('WP-K-1: all 5 bridge installers match ST release and candidate, patch idem
     ];
 
     for (const target of bridgeTargets) {
-        const candidateSource = fs.readFileSync(path.join(stRepoRoot, target.file), 'utf8');
-        const releaseSource = git(stRepoRoot, 'show', `release:${target.file}`);
+        const candidateSource = fs.readFileSync(path.join(stGitRepoRoot, target.file), 'utf8');
+        const releaseSource = git(stGitRepoRoot, 'show', `release:${target.file}`);
 
         for (const [label, original] of [['release', releaseSource], ['candidate', candidateSource]]) {
             const cleanOriginal = target.unpatch ? target.unpatch(original) : original;
@@ -302,13 +304,13 @@ test('WP-K-1: all 5 bridge installers match ST release and candidate, patch idem
     }
 
     // Verify neither OpenAI nor World Info bridge blocks inject premature substituteParams() calls
-    const openaiClean = unpatchOpenAIJs(fs.readFileSync(path.join(stRepoRoot, 'public/scripts/openai.js'), 'utf8'));
+    const openaiClean = unpatchOpenAIJs(fs.readFileSync(path.join(stGitRepoRoot, 'public/scripts/openai.js'), 'utf8'));
     const openaiPatched = patchOpenAIJs(openaiClean);
     const openaiInjected = openaiPatched.match(/\/\/ baibaoku tokenizer bridge:start[\s\S]*?\/\/ baibaoku tokenizer bridge:end/)?.[0] ?? '';
     assert.ok(openaiInjected.length > 0);
     assert.equal(openaiInjected.includes('substituteParams'), false, 'OpenAI bridge block must not pre-evaluate substituteParams');
 
-    const wiClean = unpatchWorldInfoJs(fs.readFileSync(path.join(stRepoRoot, 'public/scripts/world-info.js'), 'utf8'));
+    const wiClean = unpatchWorldInfoJs(fs.readFileSync(path.join(stGitRepoRoot, 'public/scripts/world-info.js'), 'utf8'));
     const wiPatched = patchWorldInfoJs(wiClean);
     const wiInjected = wiPatched.match(/\/\/ baibaoku world info tokenizer bridge:start[\s\S]*?\/\/ baibaoku world info tokenizer bridge:end/)?.[0] ?? '';
     assert.ok(wiInjected.length > 0);
@@ -347,8 +349,8 @@ test('WP-K-1: all 5 bridge installers match ST release and candidate, patch idem
 
     // FX2-2: Verify migration from prior <USER|CHAR|BOT> bridge block leaves a single updated block and unpatches byte-exact
     for (const [label, original] of [
-        ['release', git(stRepoRoot, 'show', 'release:public/scripts/world-info.js')],
-        ['candidate', fs.readFileSync(path.join(stRepoRoot, 'public/scripts/world-info.js'), 'utf8')],
+        ['release', git(stGitRepoRoot, 'show', 'release:public/scripts/world-info.js')],
+        ['candidate', fs.readFileSync(path.join(stGitRepoRoot, 'public/scripts/world-info.js'), 'utf8')],
     ]) {
         const cleanOriginal = unpatchWorldInfoJs(original);
         const freshPatched = patchWorldInfoJs(cleanOriginal);
@@ -1592,24 +1594,29 @@ test('WP-3 Chain 2a: /v1/chats/fast-recent and /v1/chats/fast-search emit degrad
         assert.equal(recentById.size, 5, 'fast-recent must never hide empty, blank-tail, or corrupted-tail chat files');
 
         assert.equal(recentById.get('01_empty').chat_items, 0);
+        assert.equal(recentById.get('01_empty').is_empty, true);
         assert.equal(recentById.get('01_empty').mes, '[The chat is empty]');
         assert.equal(recentById.get('01_empty').last_mes, fs.statSync(emptyFile).mtimeMs);
 
         assert.equal(recentById.get('02_valid_nl').chat_items, 1);
+        assert.equal(recentById.get('02_valid_nl').is_empty, false);
         assert.equal(recentById.get('02_valid_nl').mes, 'Valid message');
         assert.equal(recentById.get('02_valid_nl').last_mes, '2026-06-01T10:00:00.000Z');
         assert.deepEqual(recentById.get('02_valid_nl').chat_metadata, { note: 'meta' });
 
         // Native getChatInfo treats trailing blank line (readline lastLine === "") identically to empty chat
         assert.equal(recentById.get('03_blank_tail').chat_items, 0);
+        assert.equal(recentById.get('03_blank_tail').is_empty, true);
         assert.equal(recentById.get('03_blank_tail').mes, '[The chat is empty]');
         assert.equal(recentById.get('03_blank_tail').last_mes, fs.statSync(blankTailFile).mtimeMs);
 
         assert.equal(recentById.get('04_corrupt_2').chat_items, 0, '2-line header+corrupt must report 0 valid messages');
+        assert.equal(recentById.get('04_corrupt_2').is_empty, false);
         assert.equal(recentById.get('04_corrupt_2').mes, '[The message is empty]');
         assert.equal(recentById.get('04_corrupt_2').last_mes, fs.statSync(corruptTwoLines).mtimeMs);
 
         assert.equal(recentById.get('05_corrupt_3').chat_items, 1, '3-line header+msg+corrupt must report 1 valid message');
+        assert.equal(recentById.get('05_corrupt_3').is_empty, false);
         assert.equal(recentById.get('05_corrupt_3').mes, '[The message is empty]');
         assert.equal(recentById.get('05_corrupt_3').last_mes, fs.statSync(corruptThreeLines).mtimeMs);
 
@@ -1621,17 +1628,22 @@ test('WP-3 Chain 2a: /v1/chats/fast-recent and /v1/chats/fast-search emit degrad
         const searchByName = new Map(searchRes.body.map(item => [item.file_name, item]));
         assert.equal(searchByName.size, 5, 'fast-search must return all 5 chat files including recomputed null cache entry');
         assert.equal(searchByName.get('01_empty').message_count, 0);
+        assert.equal(searchByName.get('01_empty').is_empty, true);
         assert.equal(searchByName.get('01_empty').preview_message, '[The chat is empty]');
         assert.equal(searchByName.get('01_empty').last_mes, fs.statSync(emptyFile).mtimeMs);
         assert.equal(searchByName.get('02_valid_nl').message_count, 1);
+        assert.equal(searchByName.get('02_valid_nl').is_empty, false);
         assert.equal(searchByName.get('02_valid_nl').preview_message, 'Valid message');
         assert.equal(searchByName.get('03_blank_tail').message_count, 0);
+        assert.equal(searchByName.get('03_blank_tail').is_empty, true);
         assert.equal(searchByName.get('03_blank_tail').preview_message, '[The chat is empty]');
         assert.equal(searchByName.get('03_blank_tail').last_mes, fs.statSync(blankTailFile).mtimeMs);
         assert.equal(searchByName.get('04_corrupt_2').message_count, 0);
+        assert.equal(searchByName.get('04_corrupt_2').is_empty, false);
         assert.equal(searchByName.get('04_corrupt_2').preview_message, '[The message is empty]');
         assert.equal(searchByName.get('04_corrupt_2').last_mes, fs.statSync(corruptTwoLines).mtimeMs);
         assert.equal(searchByName.get('05_corrupt_3').message_count, 1);
+        assert.equal(searchByName.get('05_corrupt_3').is_empty, false);
         assert.equal(searchByName.get('05_corrupt_3').preview_message, '[The message is empty]');
         assert.equal(searchByName.get('05_corrupt_3').last_mes, fs.statSync(corruptThreeLines).mtimeMs);
 
@@ -2756,6 +2768,109 @@ test('WP-2 Round 3: Early Bridge fast-save preserves newer settings when older s
         closeStEndpointCaches();
         dbManager.closeAll();
     }
+});
+
+test('D3 & R4 (0.7.5): header-only is_empty parity, schema=3->4 cache upgrade, and plugin init() failure rollback', async () => {
+    assert.equal(FAST_SEARCH_CACHE_SCHEMA, 4);
+
+    // 1. D3: ST 1.20+ is_empty parity for header-only vs headerless single-line chats + schema=3 cache eviction
+    const dbManager = new DatabaseManager();
+    try {
+        closeStEndpointCaches();
+        const harness = createEndpointHarness(dbManager);
+        const user = createUserContext('d3-empty-parity-user');
+        const { characters: charactersDir, chats: chatsDir } = user.directories;
+
+        writeV2CardPng(path.join(charactersDir, 'Luna.png'), {
+            spec: 'chara_card_v2',
+            spec_version: '2.0',
+            data: { name: 'Luna', extensions: { fav: false } },
+        });
+
+        const lunaChatsDir = path.join(chatsDir, 'Luna');
+        fs.mkdirSync(lunaChatsDir, { recursive: true });
+
+        const headerOnlyFile = path.join(lunaChatsDir, '01_header_only.jsonl');
+        const headerlessMessageFile = path.join(lunaChatsDir, '02_headerless_msg.jsonl');
+        fs.writeFileSync(headerOnlyFile, '{"user_name":"You","character_name":"Luna","chat_metadata":{"integrity":"abc"}}\n');
+        fs.writeFileSync(headerlessMessageFile, '{"name":"Luna","mes":"Single line without header"}\n');
+
+        // Seed legacy schema=3 entry (missing is_empty) and verify fast-search upgrades it to schema=4
+        const headerStat = fs.statSync(headerOnlyFile);
+        await dbManager.openForRequest({ user }, 'baibaoku.internal', { displayName: '柏宝库内部缓存', version: 1 });
+        await dbManager.set({ user }, 'baibaoku.internal', 'chats-fast-search', headerOnlyFile, {
+            schema: 3,
+            mtime: headerStat.mtimeMs,
+            size: headerStat.size,
+            result: {
+                file_name: '01_header_only',
+                file_size: '80B',
+                message_count: 0,
+                last_mes: headerStat.mtimeMs,
+                preview_message: '[The message is empty]',
+            },
+        });
+        closeStEndpointCaches();
+
+        const recentRes = await harness.invoke('POST', '/v1/chats/fast-recent', {
+            user,
+            body: { max: 20, metadata: false },
+        });
+        assert.equal(recentRes.status, 200);
+        const recentById = new Map(recentRes.body.map(item => [item.file_id, item]));
+        assert.equal(recentById.get('01_header_only').is_empty, true);
+        assert.equal(recentById.get('01_header_only').chat_items, 0);
+        assert.equal(recentById.get('01_header_only').mes, '[The chat is empty]');
+        assert.equal(recentById.get('02_headerless_msg').is_empty, false);
+        assert.equal(recentById.get('02_headerless_msg').mes, 'Single line without header');
+
+        const searchRes = await harness.invoke('POST', '/v1/chats/fast-search', {
+            user,
+            body: { query: '', avatar_url: 'Luna.png' },
+        });
+        assert.equal(searchRes.status, 200);
+        const searchByName = new Map(searchRes.body.map(item => [item.file_name, item]));
+        assert.equal(searchByName.get('01_header_only').is_empty, true);
+        assert.equal(searchByName.get('01_header_only').preview_message, '[The chat is empty]');
+        assert.equal(searchByName.get('02_headerless_msg').is_empty, false);
+        assert.equal(searchByName.get('02_headerless_msg').preview_message, 'Single line without header');
+
+        const persistedHeader = await dbManager.get({ user }, 'baibaoku.internal', 'chats-fast-search', headerOnlyFile);
+        assert.equal(persistedHeader.exists, true);
+        assert.equal(persistedHeader.value.schema, 4);
+        assert.equal(persistedHeader.value.result.is_empty, true);
+    } finally {
+        closeStEndpointCaches();
+        dbManager.closeAll();
+    }
+
+    // 2. R4: If plugin.init() throws after installPngTextPatch(), rollback restores png-chunk-text and exit() stays idempotent
+    const { createRequire } = await import('node:module');
+    const stParserUrl = new URL('../../../src/character-card-parser.js', import.meta.url);
+    const stRequire = createRequire(stParserUrl);
+    const pngTextPkg = stRequire('png-chunk-text');
+    const origDecode = pngTextPkg.decode;
+    const origEncode = pngTextPkg.encode;
+
+    const { init: pluginInit, exit: pluginExit } = await import('../src/plugin.js');
+    const throwingRouter = {
+        get() { throw new Error('simulated init failure after installPngTextPatch'); },
+        post() { throw new Error('simulated init failure after installPngTextPatch'); },
+        use() { throw new Error('simulated init failure after installPngTextPatch'); },
+    };
+
+    await assert.rejects(
+        () => pluginInit(throwingRouter),
+        /simulated init failure/,
+    );
+    assert.equal(pngTextPkg.decode, origDecode, 'init() failure must roll back png-chunk-text decode');
+    assert.equal(pngTextPkg.encode, origEncode, 'init() failure must roll back png-chunk-text encode');
+
+    // Repeated exit() calls must succeed cleanly without throwing
+    await pluginExit();
+    await pluginExit();
+    assert.equal(pngTextPkg.decode, origDecode);
+    assert.equal(pngTextPkg.encode, origEncode);
 });
 
 

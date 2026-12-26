@@ -28,6 +28,7 @@ const FAST_CHARACTER_CACHE_STORE = 'character-fast-all';
 const FAST_CHARACTER_CACHE_VERSION = 1;
 export const FAST_CHARACTER_CACHE_SCHEMA = 3;
 const FAST_CHARACTER_CACHE_PAGE_SIZE = 1000;
+const FAST_CHARACTER_PARSE_CONCURRENCY = 16;
 const SETTINGS_FAST_CONFIG_DATABASE = 'baibaoku.internal';
 const SETTINGS_FAST_CONFIG_STORE = 'fast-config';
 const SETTINGS_FAST_CONFIG_KEY = 'global';
@@ -51,7 +52,7 @@ const FAST_SEARCH_CACHE_VERSION = FAST_CHARACTER_CACHE_VERSION;
 const FAST_SEARCH_CACHE_STORE = 'chats-fast-search';
 const FAST_SEARCH_CACHE_PAGE_SIZE = FAST_CHARACTER_CACHE_PAGE_SIZE;
 // Bump when the cached result object shape changes, to invalidate stale entries.
-const FAST_SEARCH_CACHE_SCHEMA = 3;
+export const FAST_SEARCH_CACHE_SCHEMA = 4;
 const CHAT_BACKUP_CACHE_DATABASE = FAST_CHARACTER_CACHE_DATABASE;
 const CHAT_BACKUP_CACHE_VERSION = FAST_CHARACTER_CACHE_VERSION;
 const CHAT_BACKUP_CACHE_STORE = 'chat-backups-fast-list';
@@ -447,8 +448,8 @@ async function updateCacheForUser(req, manager, userHandle, charactersDir) {
             }
         }
 
-        // Parse changed/new files
-        const parsePromises = [];
+        // Parse changed/new files with bounded concurrency to cap peak memory on cold scans
+        const filesToParse = [];
         for (const result of statResults) {
             if (result.error) {
                 if (result.error.code === 'ENOENT') {
@@ -463,34 +464,33 @@ async function updateCacheForUser(req, manager, userHandle, charactersDir) {
             // If not in cache, or file metadata differs
             if (!cachedItem || stat.mtimeMs !== cachedItem.mtime || stat.size !== cachedItem.size) {
                 reparsedFilenames.add(filename);
-                const filePath = path.join(charactersDir, filename);
-                const parseTask = async () => {
-                    try {
-                        const rawDataStr = await parse(filePath, 'png');
-                        const shallowData = rawDataStr
-                            ? await formatShallowCharacter(filename, stat, rawDataStr, chatsDir, cachedItem?.data?._chatStats)
-                            : null;
-                        if (shallowData) {
-                            const item = {
-                                mtime: stat.mtimeMs,
-                                size: stat.size,
-                                data: shallowData,
-                            };
-                            cache.set(filename, item);
-                            updatedItems.push({ filename, item });
-                        } else {
-                            evictCachedCharacter(filename);
-                        }
-                    } catch (e) {
-                        console.warn(`[baibaoku] Failed to parse character ${filename}:`, e.message);
-                        evictCachedCharacter(filename);
-                    }
-                };
-                parsePromises.push(parseTask());
+                filesToParse.push({ filename, stat, cachedItem });
             }
         }
 
-        await Promise.all(parsePromises);
+        await mapFastSearchLimited(filesToParse, FAST_CHARACTER_PARSE_CONCURRENCY, async ({ filename, stat, cachedItem }) => {
+            const filePath = path.join(charactersDir, filename);
+            try {
+                const rawDataStr = await parse(filePath, 'png');
+                const shallowData = rawDataStr
+                    ? await formatShallowCharacter(filename, stat, rawDataStr, chatsDir, cachedItem?.data?._chatStats)
+                    : null;
+                if (shallowData) {
+                    const item = {
+                        mtime: stat.mtimeMs,
+                        size: stat.size,
+                        data: shallowData,
+                    };
+                    cache.set(filename, item);
+                    updatedItems.push({ filename, item });
+                } else {
+                    evictCachedCharacter(filename);
+                }
+            } catch (e) {
+                console.warn(`[baibaoku] Failed to parse character ${filename}:`, e.message);
+                evictCachedCharacter(filename);
+            }
+        });
     }
 
     // 3. Always check per-character chats/<charName> directory mtime across cached characters.
@@ -830,6 +830,7 @@ async function getFastRecentChatInfo(chatFile, withMetadata = false) {
         file_name: parsedPath.base,
         file_size: bytes.format(stats.size) ?? '',
         chat_items: 0,
+        is_empty: true,
         mes: '[The chat is empty]',
         last_mes: stats.mtimeMs,
     };
@@ -876,6 +877,7 @@ async function getFastRecentChatInfo(chatFile, withMetadata = false) {
             '[baibaoku] Found an invalid or corrupted last line in a chat file:',
         );
         chatData.chat_items = tail.chatItems;
+        chatData.is_empty = tail.isEmpty;
         chatData.mes = tail.mes;
         chatData.last_mes = tail.lastMes;
         return chatData;
@@ -954,6 +956,7 @@ function summarizeScannedChatTail(scan, rawLastLine, mtimeMs, filePath, warnMess
     if (!normalizedLastLine) {
         return {
             chatItems: 0,
+            isEmpty: true,
             mes: '[The chat is empty]',
             lastMes: mtimeMs,
         };
@@ -961,9 +964,12 @@ function summarizeScannedChatTail(scan, rawLastLine, mtimeMs, filePath, warnMess
 
     const jsonData = parseJsonLine(normalizedLastLine);
     if (jsonData && (jsonData.name || jsonData.character_name || jsonData.chat_metadata)) {
+        // Align with SillyTavern 1.20+ getChatInfo(): a single line without `mes` is only the chat header.
+        const isEmpty = scan.lineCounter === 1 && jsonData.mes === undefined;
         return {
             chatItems: Math.max(0, scan.lineCounter - 1),
-            mes: jsonData.mes || '[The message is empty]',
+            isEmpty,
+            mes: isEmpty ? '[The chat is empty]' : (jsonData.mes || '[The message is empty]'),
             lastMes: jsonData.send_date || new Date(Math.round(mtimeMs)).toISOString(),
         };
     }
@@ -971,6 +977,7 @@ function summarizeScannedChatTail(scan, rawLastLine, mtimeMs, filePath, warnMess
     console.warn(warnMessage, filePath);
     return {
         chatItems: Math.max(scan.lineCounter - 2, 0),
+        isEmpty: false,
         mes: '[The message is empty]',
         lastMes: mtimeMs,
     };
@@ -1024,6 +1031,7 @@ async function computeFastSearchResult(chatFilePath, stats) {
         file_name: parsedPath.name,
         file_size: bytes.format(stats.size) ?? '',
         message_count: 0,
+        is_empty: true,
         last_mes: stats.mtimeMs,
         preview_message: '[The chat is empty]',
     };
@@ -1047,6 +1055,7 @@ async function computeFastSearchResult(chatFilePath, stats) {
             '[baibaoku] Found an invalid or corrupted last line in a chat file:',
         );
         result.message_count = tail.chatItems;
+        result.is_empty = tail.isEmpty;
         result.preview_message = getFastSearchPreviewMessage(tail.mes);
         result.last_mes = tail.lastMes;
         return result;
@@ -1073,6 +1082,10 @@ function normalizeFastSearchCacheEntry(value) {
     }
 
     if (typeof value.result.file_name !== 'string' || !value.result.file_name) {
+        return null;
+    }
+
+    if (typeof value.result.is_empty !== 'boolean') {
         return null;
     }
 
