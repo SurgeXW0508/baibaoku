@@ -67,11 +67,11 @@
 
 ## 4. 日常 NAS 更新（当前分支关系已就绪）
 
-日常更新尽量通过飞牛 OS Docker 图形界面，不再 SSH 登录 NAS。
+**命令行操作一律通过 SSH 登录 NAS 执行（不要使用飞牛 OS 自带的 Docker Web 容器终端，其无法直接复制粘贴命令，手敲易出错）。** 镜像切换与容器重启仍可通过飞牛 OS Docker 图形界面完成。
 
 前置条件必须全部成立：
 
-- 当前目录为 `/home/node/app/plugins/baibaoku`。
+- 容器名为 `sillytavern`，容器内插件目录为 `/home/node/app/plugins/baibaoku`。
 - 当前分支为 `personal/stable`。
 - `origin` 指向 `SurgeXW0508/baibaoku`。
 - 工作区干净。
@@ -79,26 +79,26 @@
 
 操作：
 
-1. 飞牛 OS → Docker → 容器 → `sillytavern` → 打开容器终端。
+1. 使用本机终端通过 SSH 登录 NAS（若当前用户已在 `docker` 组可省略 `sudo`）。
 2. 先检查状态：
 
    ```bash
-   git -C /home/node/app/plugins/baibaoku status --short --branch
-   git -C /home/node/app/plugins/baibaoku remote -v
-   git -C /home/node/app/plugins/baibaoku branch --show-current
+   sudo docker exec sillytavern git -C /home/node/app/plugins/baibaoku status --short --branch
+   sudo docker exec sillytavern git -C /home/node/app/plugins/baibaoku remote -v
+   sudo docker exec sillytavern git -C /home/node/app/plugins/baibaoku branch --show-current
    ```
 
-3. 只有工作区干净、分支和 origin 都符合前置条件时，才执行针对柏宝库的更新：
+3. 只有工作区干净、分支和 origin 都符合前置条件时，才执行针对柏宝库的定向更新：
 
    ```bash
-   git -C /home/node/app/plugins/baibaoku pull --ff-only origin personal/stable
+   sudo docker exec sillytavern git -C /home/node/app/plugins/baibaoku pull --ff-only origin personal/stable
    ```
 
-4. 检查本次提交是否改变 `package.json` 的 `dependencies` / `optionalDependencies` 或 lockfile。只有运行时生产依赖确实变化时，才在插件目录按仓库安装说明执行生产依赖安装（当前 README 使用 `npm install --omit=dev`；例如 `0.7.3` → `0.7.4` 仅升级版本号与测试脚本，生产依赖未变，无需执行 `npm install`）。依赖安装失败时停止，不要继续重启并假定更新成功。
-5. 回到飞牛 OS Docker 图形界面，重启 `sillytavern` 容器（若与酒馆新镜像同步部署，直接执行 Compose 重新部署即可一并重启生效）。不要只刷新浏览器；Server Plugin 代码在 Node 进程启动时加载。
-6. 查看容器启动日志确认 `[baibaoku] Installed ... bridge` 注入正常（无锚点失配告警），随后在浏览器完整刷新后检查 `/api/plugins/baibaoku/v1/status` 确认 `ok: true`、版本号（如 `0.7.4`）和 `storageBackend` 状态，再做本次改动涉及的最小功能验证。
+4. 检查本次提交是否改变 `package.json` 的 `dependencies` / `optionalDependencies` 或 lockfile。只有运行时生产依赖确实变化时，才在容器内按仓库安装说明执行生产依赖安装（如 `sudo docker exec -w /home/node/app/plugins/baibaoku sillytavern npm install --omit=dev`；例如 `0.7.4` → `0.7.5` 生产依赖未变，无需执行 `npm install`）。依赖安装失败时停止，不要继续重启并假定更新成功。
+5. 回到飞牛 OS Docker 图形界面重启 `sillytavern` 容器（若与酒馆新镜像同步部署，直接执行 Compose 重新部署即可一并重启生效；也可在 SSH 执行 `sudo docker restart sillytavern`）。不要只刷新浏览器；Server Plugin 代码在 Node 进程启动时加载。
+6. 查看容器启动日志（`sudo docker logs --tail 80 sillytavern` 或飞牛图形界面日志）确认 `[baibaoku] Installed ... bridge` 注入正常（无锚点失配告警），随后在浏览器完整刷新后检查 `/api/plugins/baibaoku/v1/status` 确认 `ok: true`、版本号（如 `0.7.5`）和 `storageBackend` 状态，再做本次改动涉及的最小功能验证。
 
-**不要使用 `node /home/node/app/plugins.js update` 作为柏宝库的日常单独更新命令。** SillyTavern 原生脚本会遍历并更新 `plugins` 目录下的所有 Git Server Plugin，不只更新柏宝库。针对单个插件使用上面的显式 `git pull --ff-only origin personal/stable`，更新范围更清楚。
+**不要使用 `node /home/node/app/plugins.js update` 作为柏宝库的日常单独更新命令。** SillyTavern 原生脚本会遍历并更新 `plugins` 目录下的所有 Git Server Plugin，不只更新柏宝库。针对单个插件使用上面的显式 `sudo docker exec sillytavern git -C /home/node/app/plugins/baibaoku pull --ff-only origin personal/stable`，更新范围更清楚。
 
 ## 5. 自动更新与重启边界
 
@@ -147,6 +147,6 @@ enableServerPluginsAutoUpdate: false
 1. 本次变更是否影响 NAS Runtime；若整项独立任务仅为文档/测试变更，简要说明无需更新 NAS 即可。
 2. 变更是否已进入 `personal/stable`；若尚未进入，不能声称可以直接部署。
 3. 当前 NAS 预计从哪个 commit 更新到哪个 commit。
-4. 询问用户是否现在更新 NAS；提供飞牛 Docker 容器终端的**定向更新命令**、必要的依赖安装步骤和图形化重启/验收步骤。
+4. 询问用户是否现在更新 NAS；提供 **SSH 登录 NAS 后可直接复制粘贴执行的 `sudo docker exec sillytavern ...` 定向更新命令**（不要使用无法复制粘贴的飞牛 Docker Web 容器终端）、必要的依赖安装步骤和重启/验收步骤。
 
 在中间讨论、小功能子步骤、候选修复迭代或用户已明确延后统一发布的阶段内，无需机械重复附带上述部署提示。任何情况下只提供更新建议，不自动更新 NAS、不自动重启、不自动修改生产数据；必须取得用户明确授权后才能执行部署操作。
