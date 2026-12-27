@@ -15,13 +15,13 @@
 | Docker 挂载 | 宿主机 Compose 项目下 `./plugins` 目录挂载到 `/home/node/app/plugins`，读写 |
 | Server Plugin 开关 | `enableServerPlugins: true` |
 | Server Plugin 自动更新 | `enableServerPluginsAutoUpdate: false` |
-| 当前发布配对 Runtime 基线 | `e9d95265c77187446177e839a2b97975ebb2aa0d`（`0.7.4`，配对 `v1.19.0-personal.2`，相对 `0.7.3` 无新增运行时依赖） |
+| 当前发布配对 Runtime 基线 | `a0aaa8a89c5ce9049199fae1b7777e273b7d1305`（`0.7.5`，配对 `v1.20.1-personal.1`，相对 `0.7.4` 无新增运行时依赖；上一版 `0.7.4` Runtime 为 `e9d95265c77187446177e839a2b97975ebb2aa0d`） |
 | 更新前 NAS 历史快照（2026-11-12） | HEAD `4814830f2d161dfff89e75370effa31d669586d9` / Runtime `b211a4e97fdaec24dc8b90c85ddc198fac9ac200`（`0.7.3`） |
 | NAS 当前 Git 状态 | `personal/stable`，跟踪 `origin/personal/stable`，工作区干净 |
 | NAS 当前 origin | `https://github.com/SurgeXW0508/baibaoku.git`（个人 Fork） |
 | NAS 当前 upstream | `https://github.com/baibai-git/baibaoku.git`（原作者） |
 | 本地备份分支 | `backup/pre-personal-stable-20261112`，指向原 Runtime 基线 `b211a4e9` |
-| NAS 本地 main（历史快照） | 跟踪 `upstream/main`，非生产分支，不参与部署（GitHub 个人 Fork `main` 已同步至上游 `0.7.4`） |
+| NAS 本地 main（历史快照） | 跟踪 `upstream/main`，非生产分支，不参与部署（GitHub 个人 Fork `main` 已同步至上游 `0.7.5`） |
 
 因此，更新柏宝库的 Git 文件不会要求重新构建 SillyTavern Docker 镜像；但 Server Plugin 已在 Node 进程启动时加载，更新后必须重启 SillyTavern 容器，并刷新浏览器页面。
 
@@ -36,7 +36,7 @@
 | `main` | 上游同步镜像 | 只同步 `baibai-git/baibaoku:main`，不放个人 Runtime 改动 |
 | `personal/stable` | NAS 生产分支 | 唯一允许部署到 NAS 的分支；更新前必须完成兼容审查和测试 |
 
-`personal/stable` 于 2026-11-12 从个人 Fork 的 `main` 创建（初始基线 `b211a4e97fdaec24dc8b90c85ddc198fac9ac200`），并于同日在 NAS 完成 remote/branch 切换（检出仅含维护文档的 `4814830f2d161dfff89e75370effa31d669586d9`，当时未改动运行期代码或重启容器）。自 2026-11-13 至 2026-11-14 起，GitHub `personal/stable` **已合入经审查的 `0.7.4` 个人 Runtime 与前端桥接加固改动**（Runtime 基线 `e9d95265c77187446177e839a2b97975ebb2aa0d`，临时候选分支已清理），不再与上游 Runtime 等价；日常每次更新前均先 `git fetch` 读取实时 HEAD，并按第 4 节定向拉取后重启容器。
+`personal/stable` 于 2026-11-12 从个人 Fork 的 `main` 创建（初始基线 `b211a4e97fdaec24dc8b90c85ddc198fac9ac200`），并于同日在 NAS 完成 remote/branch 切换（检出仅含维护文档的 `4814830f2d161dfff89e75370effa31d669586d9`，当时未改动运行期代码或重启容器）。现已合入经审查的 `0.7.5` 个人 Runtime 与前端桥接加固改动（Runtime 基线 `a0aaa8a89c5ce9049199fae1b7777e273b7d1305`，临时候选分支已清理），不再与上游 Runtime 等价；日常每次更新前均先 `git fetch` 读取实时 HEAD，并按第 4 节定向拉取后重启容器。
 
 ### 上游更新流程
 
